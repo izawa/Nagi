@@ -44,6 +44,15 @@ vertex GemOut gemVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
 }
 
 static float3 linearize(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
+// sRGB's curve both ways with the sign kept, as the core stacks layers (extended values).
+static float encode(float x) {
+    float a = abs(x);
+    return sign(x) * (a <= 0.0031308 ? a * 12.92 : 1.055 * pow(a, 1 / 2.4) - 0.055);
+}
+static float decode(float x) {
+    float a = abs(x);
+    return sign(x) * (a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4));
+}
 
 // Whether p is inside a window in front (rounded as the shader for moss assumes, 16 pt).
 static bool covered(const device Instance &c, float2 p, float radius) {
@@ -58,8 +67,28 @@ static bool covered(const device Instance &c, float2 p, float radius) {
     return false;
 }
 
+// The stones of the layers drawn before this crystal (premultiplied, linear) around `at`
+// (pixels), blurred over `radius` pixels so a stone seen through another reads as further
+// away, its lines too (the author). A disc of taps on a golden-angle spiral.
+static float4 stonesBehind(texture2d<float> below, float2 at, float2 target, float radius) {
+    constexpr sampler smp(filter::linear, address::clamp_to_edge);
+    if (radius < 0.5) return below.sample(smp, at / target);
+    // The spiral turned by a fixed per-pixel angle (interleaved gradient noise), so a few taps
+    // leave fine grain instead of streaks; it does not change from frame to frame.
+    const int taps = 32;
+    float turn = 6.2831853 * fract(52.982919 * fract(dot(floor(at), float2(0.06711056, 0.00583715))));
+    float4 sum = 0;
+    for (int i = 0; i < taps; i++) {
+        float r = radius * sqrt((float(i) + 0.5) / float(taps)), a = float(i) * 2.3999632 + turn;
+        sum += below.sample(smp, (at + r * float2(cos(a), sin(a))) / target);
+    }
+    return sum / float(taps);
+}
+
 fragment float4 gemFragment(GemOut in [[stage_in]], texture2d<float> backdrop [[texture(0)]],
-                            const device Instance *crystals [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+                            texture2d<float> below [[texture(1)]],
+                            const device Instance *crystals [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
+                            constant float &hasBelow [[buffer(2)]]) {
     const device Instance &c = crystals[in.crystal];
     float2 p = in.position.xy;
     float scale = u.target.z;
@@ -135,12 +164,24 @@ fragment float4 gemFragment(GemOut in [[stage_in]], texture2d<float> backdrop [[
     float spread = u.look.w * 0.06;
     if (covered(c, p + shift * (1 - spread), 16 * scale) || covered(c, p + shift, 16 * scale)
         || covered(c, p + shift * (1 + spread), 16 * scale)) shift = 0;
+    // What is behind: the crystals of the layers below (blurred) over the screen, put together
+    // as the core stacks the layers over the desktop (encoded values, DECISIONS D40), so a stone
+    // looks the same bent through another as seen directly. With dispersion each colour reads
+    // both at its own place.
     float2 size = float2(backdrop.get_width(), backdrop.get_height());
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
+    // The first layer has no crystals behind it: the screen alone, as before.
+    float blur = u.deep.z * scale;
+    bool stonesBelow = hasBelow > 0;
+    float4 stones = stonesBelow ? stonesBehind(below, p + shift, u.target.xy, blur) : float4(0);
     float3 colour;
     for (int ch = 0; ch < 3; ch++) {
         float2 at = p + shift * (1 + (float(ch) - 1) * spread);
-        colour[ch] = linearize(backdrop.sample(smp, at / size).rgb)[ch];
+        float screen = backdrop.sample(smp, at / size)[ch];
+        if (!stonesBelow) { colour[ch] = decode(screen); continue; }
+        if (spread > 0) stones = stonesBehind(below, at, u.target.xy, blur);
+        float stone = stones.a > 0 ? encode(stones[ch] / stones.a) : 0;
+        colour[ch] = decode(screen * (1 - stones.a) + stones.a * stone);
     }
 
     bool dark = u.target.w > 0.5;
@@ -190,4 +231,22 @@ fragment float4 gemFragment(GemOut in [[stage_in]], texture2d<float> backdrop [[
     // The stone over its glow and shadow, so its antialiased rim blends into the halo.
     float4 halo = float4(glowColour * glow, glow + shadow * (1 - glow));
     return float4(colour * edge, edge) + halo * (1 - edge);
+}
+
+// Copies the layers drawn so far into the next layer texture, or onto the output, box by box.
+struct CopyOut { float4 position [[position]]; };
+
+// One crystal's box (min x, min y, max x, max y, pixels) as a quad.
+vertex CopyOut boxVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                         const device float4 *boxes [[buffer(0)]], constant float2 &target [[buffer(1)]]) {
+    float4 b = boxes[iid];
+    float2 p = float2((vid & 1) ? b.z : b.x, (vid >> 1) ? b.w : b.y);
+    float2 clip = clamp(p / target, 0.0, 1.0) * 2 - 1;
+    CopyOut out;
+    out.position = float4(clip.x, -clip.y, 0, 1);
+    return out;
+}
+
+fragment float4 copyFragment(CopyOut in [[stage_in]], texture2d<float> source [[texture(0)]]) {
+    return source.read(uint2(in.position.xy));
 }

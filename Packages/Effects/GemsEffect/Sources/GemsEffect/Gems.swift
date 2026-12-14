@@ -37,6 +37,7 @@ public final class Gems: Effect {
             // around it darkens on a light screen: both full, the author's choice at W3 (0.6 was
             // too faint; without the darkening quartz on white shows no light).
             ParameterSpec(key: "deepLight", label: "奥の光", kind: .slider(range: 0...1, defaultValue: 1)),
+            ParameterSpec(key: "behindBlur", label: "奥の宝石のぼかし", kind: .slider(range: 0...12, defaultValue: 2)),
             ParameterSpec(key: "deepen", label: "光のまわりを濃く", kind: .slider(range: 0...1, defaultValue: 1)),
         ])
 
@@ -73,7 +74,8 @@ public final class Gems: Effect {
         var glow: SIMD4<Float>
         /// The glint's colour (white in the sun, silver-blue in the moon).
         var glintColour: SIMD4<Float>
-        /// The deep light's strength now, and how much the body around it darkens on a light screen.
+        /// The deep light's strength now, how much the body around it darkens on a light screen,
+        /// and how far (points) the stones seen through this one are blurred.
         var deep: SIMD4<Float>
     }
 
@@ -115,7 +117,16 @@ public final class Gems: Effect {
     }
 
     private let pipeline: any MTLRenderPipelineState
+    /// Copies the layers drawn so far, box by box, into the next layer texture or onto the output.
+    private let copyPipeline: any MTLRenderPipelineState
     private let device: any MTLDevice
+    private let pixelFormat: MTLPixelFormat
+    /// No crystals: what the first layer reads as the crystals behind it.
+    private let nothing: any MTLTexture
+    /// Up to two textures per display that take turns holding the crystals drawn so far.
+    private var layerTextures: [UInt32: [any MTLTexture]] = [:]
+    /// At most this many layers; a crystal that would need more shares the last one.
+    static let maxLayers = 8
 
     public init(context: EffectContext) throws {
         device = context.device
@@ -126,6 +137,59 @@ public final class Gems: Effect {
         descriptor.colorAttachments[0].pixelFormat = context.pixelFormat
         descriptor.colorAttachments[0].usePremultipliedSourceOver()
         pipeline = try context.device.makeRenderPipelineState(descriptor: descriptor)
+        pixelFormat = context.pixelFormat
+        let copy = MTLRenderPipelineDescriptor()
+        copy.vertexFunction = library.makeFunction(name: "boxVertex")
+        copy.fragmentFunction = library.makeFunction(name: "copyFragment")
+        copy.colorAttachments[0].pixelFormat = context.pixelFormat
+        copyPipeline = try context.device.makeRenderPipelineState(descriptor: copy)
+        let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: context.pixelFormat, width: 1, height: 1, mipmapped: false)
+        empty.usage = .shaderRead
+        guard let nothing = context.device.makeTexture(descriptor: empty) else { throw GemsError("no empty texture") }
+        // Zero is transparent black in every colour format (16 bytes cover the widest pixel).
+        var clear = [UInt8](repeating: 0, count: 16)
+        nothing.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &clear, bytesPerRow: 16)
+        self.nothing = nothing
+    }
+
+    /// Each crystal's layer, in drawing order: one above the highest earlier crystal whose
+    /// drawing (`drawn`: the stone with its glow and shadow) it reads from (`reads`: where it bends
+    /// and blurs what is behind it) or draws over, so it can bend every crystal behind it and the
+    /// drawing order of overlapping glows stays. Boxes are (min x, min y, max x, max y). Past
+    /// `maxLayers` crystals share the last layer and do not bend one another there.
+    static func layers(drawn: [SIMD4<Float>], reads: [SIMD4<Float>]) -> [Int] {
+        func overlap(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> Bool { a.x < b.z && b.x < a.z && a.y < b.w && b.y < a.w }
+        var layers: [Int] = []
+        for i in drawn.indices {
+            var layer = 0
+            for j in 0..<i {
+                if overlap(reads[i], drawn[j]) || overlap(drawn[i], drawn[j]) {
+                    layer = max(layer, layers[j] + 1)
+                } else if overlap(reads[j], drawn[i]) {
+                    // The one behind reads where this one draws: not in a layer below it.
+                    layer = max(layer, layers[j])
+                }
+            }
+            layers.append(min(layer, maxLayers - 1))
+        }
+        return layers
+    }
+
+    /// One of a display's two layer textures, made when first needed (two layers need only one).
+    private func layerTexture(display: UInt32, index: Int, size: SIMD2<Int>) -> (any MTLTexture)? {
+        // Drop textures of another size first, so they do not stand in the way of the new ones.
+        var textures = (layerTextures[display] ?? []).filter { $0.width == size.x && $0.height == size.y }
+        layerTextures[display] = textures
+        while textures.count <= index {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: size.x, height: size.y,
+                                                                      mipmapped: false)
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .private
+            guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+            textures.append(texture)
+        }
+        layerTextures[display] = textures
+        return textures[index]
     }
 
     /// The clusters for the last window snapshot, speed and height: placement is redone only when
@@ -177,8 +241,23 @@ public final class Gems: Effect {
                              fronts[8], fronts[9], fronts[10], fronts[11], fronts[12], fronts[13], fronts[14], fronts[15])))
             }
         }
-        guard !instances.isEmpty,
-              let buffer = device.makeBuffer(bytes: &instances, length: MemoryLayout<Instance>.stride * instances.count,
+        guard !instances.isEmpty else { return }
+        let refraction = Self.bounded(frame.number("refraction", default: 0.35), 0...1, default: 0.35)
+        let dispersion = Self.bounded(frame.number("dispersion", default: 0), 0...1, default: 0)
+        let blur = Self.bounded(frame.number("behindBlur", default: 2), 0...12, default: 2)
+        var margin = Float(Self.margin * scale)
+        // What each crystal draws (the stone, its glow and shadow) and where it reads what is
+        // behind it (bent by up to its refraction, and blurred), in pixels.
+        let drawn = instances.map { Self.box($0, grow: margin) }
+        let reads = instances.map {
+            Self.box($0, grow: Float(refraction * (1 + 0.06 * dispersion)) * $0.shape.y + Float(blur * scale) + 1)
+        }
+        let layerOf = Self.layers(drawn: drawn, reads: reads)
+        let order = instances.indices.sorted { (layerOf[$0], $0) < (layerOf[$1], $1) }
+        instances = order.map { instances[$0] }
+        var counts = [Int](repeating: 0, count: (layerOf.max() ?? 0) + 1)
+        for layer in layerOf { counts[layer] += 1 }
+        guard let buffer = device.makeBuffer(bytes: &instances, length: MemoryLayout<Instance>.stride * instances.count,
                                              options: .storageModeShared) else { return }
         let isMoon = SkyLight(frame.environment, moonlight: true)?.isMoon ?? false
         // Increase Contrast or Reduce Transparency: the glint, deep light and glow weaker; the
@@ -193,18 +272,19 @@ public final class Gems: Effect {
             target: SIMD4(Float(encoder.outputSize.x), Float(encoder.outputSize.y), Float(scale),
                           frame.appearance == .dark ? 1 : 0),
             light: light,
-            look: SIMD4(Float(Self.bounded(frame.number("refraction", default: 0.35), 0...1, default: 0.35)),
-                        Float(Self.bounded(frame.number("ridge", default: 0.7), 0...1, default: 0.7)),
-                        1,
-                        Float(Self.bounded(frame.number("dispersion", default: 0), 0...1, default: 0))),
+            look: SIMD4(Float(refraction), Float(Self.bounded(frame.number("ridge", default: 0.7), 0...1, default: 0.7)),
+                        1, Float(dispersion)),
             glow: SIMD4(Float(Self.bounded(frame.number("glow", default: 1), 0...2, default: 1) * weaker),
                         Float(Self.margin * scale), Float(presence), 0),
             glintColour: SIMD4(isMoon ? Self.moonColour : SIMD3(1, 1, 1), 0),
             deep: SIMD4(Float(Self.bounded(frame.number("deepLight", default: 1), 0...1, default: 1)
                               * Self.deepening(depth: frame.depth) * presence * weaker),
-                        Float(Self.bounded(frame.number("deepen", default: 1), 0...1, default: 1)), 0, 0))
-        var margin = Float(Self.margin * scale)
-        encoder.renderToOutput { pass in
+                        Float(Self.bounded(frame.number("deepen", default: 1), 0...1, default: 1)), Float(blur), 0))
+
+        /// Draws one layer over `below`, the layers before it (none for the first).
+        func draw(layer: Int, below: (any MTLTexture)?, in pass: any MTLRenderCommandEncoder) {
+            let first = counts.prefix(layer).reduce(0, +)
+            var hasBelow: Float = below == nil ? 0 : 1
             pass.setRenderPipelineState(pipeline)
             pass.setVertexBuffer(buffer, offset: 0, index: 0)
             pass.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
@@ -212,9 +292,75 @@ public final class Gems: Effect {
             pass.setFragmentBuffer(buffer, offset: 0, index: 0)
             pass.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
             pass.setFragmentTexture(backdrop, index: 0)
-            pass.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+            pass.setFragmentTexture(below ?? nothing, index: 1)
+            pass.setFragmentBytes(&hasBelow, length: MemoryLayout<Float>.size, index: 2)
+            pass.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                                instanceCount: counts[layer], baseInstance: first)
+        }
+        // One layer (no crystal over another): straight onto the output, as before.
+        guard counts.count > 1 else {
+            encoder.renderToOutput { draw(layer: 0, below: nil, in: $0) }
+            return
+        }
+        // More: each layer but the last into a layer texture that holds every layer so far; the
+        // last onto the output over them. Between layer textures, only the boxes the crystals
+        // drawn so far draw in are copied (overlapping boxes copy the same values again).
+        let size = encoder.outputSize
+        var boxes = order.map { drawn[$0] }
+        guard let boxBuffer = device.makeBuffer(bytes: &boxes, length: MemoryLayout<SIMD4<Float>>.stride * boxes.count,
+                                                options: .storageModeShared) else { return }
+        var target = SIMD2<Float>(Float(size.x), Float(size.y))
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let firstTexture = layerTexture(display: view.id, index: 0, size: size) else { return }
+        pass.colorAttachments[0].texture = firstTexture
+        encoder.render(to: pass) { draw(layer: 0, below: nil, in: $0) }
+        var source = firstTexture
+        for layer in 1..<(counts.count - 1) {
+            guard let next = layerTexture(display: view.id, index: layer % 2, size: size) else { return }
+            pass.colorAttachments[0].texture = next
+            let copied = counts.prefix(layer).reduce(0, +)
+            encoder.render(to: pass) { [source] in
+                $0.setRenderPipelineState(copyPipeline)
+                $0.setVertexBuffer(boxBuffer, offset: 0, index: 0)
+                $0.setVertexBytes(&target, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+                $0.setFragmentTexture(source, index: 0)
+                $0.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: copied)
+                draw(layer: layer, below: source, in: $0)
+            }
+            source = next
+        }
+        // Onto the output, still clear here, box by box as between the layer textures; the last
+        // layer over them.
+        let last = counts.count - 1, copied = counts.prefix(last).reduce(0, +)
+        encoder.renderToOutput { [source] in
+            $0.setRenderPipelineState(copyPipeline)
+            $0.setVertexBuffer(boxBuffer, offset: 0, index: 0)
+            $0.setVertexBytes(&target, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+            $0.setFragmentTexture(source, index: 0)
+            $0.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: copied)
+            draw(layer: last, below: source, in: $0)
         }
     }
 
-    public func releaseResources() { placed = nil }
+    /// A crystal's bounding box (min x, min y, max x, max y) in pixels, grown on every side.
+    static func box(_ c: Instance, grow: Float) -> SIMD4<Float> {
+        let root = SIMD2(c.axis.x, c.axis.y), axis = SIMD2(c.axis.z, c.axis.w)
+        let across = SIMD2(-axis.y, axis.x) * c.shape.y * 0.5, tip = root + axis * c.shape.x
+        let lo = pointwiseMin(pointwiseMin(root + across, root - across), pointwiseMin(tip + across, tip - across))
+        let hi = pointwiseMax(pointwiseMax(root + across, root - across), pointwiseMax(tip + across, tip - across))
+        return SIMD4(lowHalf: lo - grow, highHalf: hi + grow)
+    }
+
+    public func releaseResources() {
+        placed = nil
+        layerTextures.removeAll()
+    }
+}
+
+struct GemsError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
 }
