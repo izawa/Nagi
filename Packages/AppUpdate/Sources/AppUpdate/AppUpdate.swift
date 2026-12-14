@@ -378,11 +378,11 @@ public struct AppUpdate: Sendable {
     }
 
     /// Staged copies left beside `installed` by an updater that has ended (a crash, a quit without
-    /// installing). The name carries the staging process's ID; a live one keeps its copy.
-    public func removeStaged(beside installed: URL, isAlive: (pid_t) -> Bool = AppUpdate.isAlive) {
-        Self.removeAbandoned(in: installed.deletingLastPathComponent(), prefix: product.stagingPrefix, suffix: ".app", isAlive: isAlive) {
-            try? FileManager.default.removeItem(at: $0)
-        }
+    /// installing). The name carries the staging process's ID; a live one keeps its copy. They go
+    /// to the Trash, not away: after a crash right after the swap, the name holds the old app.
+    public func removeStaged(beside installed: URL, isAlive: (pid_t) -> Bool = AppUpdate.isAlive,
+                             remove: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+        Self.removeAbandoned(in: installed.deletingLastPathComponent(), prefix: product.stagingPrefix, suffix: ".app", isAlive: isAlive, remove: remove)
     }
 
     /// A fresh folder for one download (the DMG and its mount), named like a staged copy.

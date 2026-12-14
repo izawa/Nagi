@@ -98,15 +98,18 @@ import Testing
         try AppUpdate.swap(staged, with: installed)
         #expect(try String(contentsOf: installed.appending(path: "Contents/mark"), encoding: .utf8) == "new")
         #expect(try String(contentsOf: staged.appending(path: "Contents/mark"), encoding: .utf8) == "old")
-        updater.removeStaged(beside: installed)
+        updater.removeStaged(beside: installed, remove: Self.delete)
         #expect(fm.fileExists(atPath: staged.path))  // this process's copy stays while it runs
-        updater.removeStaged(beside: installed, isAlive: { _ in false })
+        updater.removeStaged(beside: installed, isAlive: { _ in false }, remove: Self.delete)
         #expect(!fm.fileExists(atPath: staged.path))
         #expect(fm.fileExists(atPath: installed.path))
     }
 
     /// The published 1.1.0 DMG, if one with its notarization ticket is in a checkout's build/
     /// (release.sh keeps it there; an unnotarized build of the same name is skipped).
+    /// Tests delete leftovers instead of using the real Trash.
+    static let delete: @Sendable (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
+
     static var publishedDMG: URL? {
         let here = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../build/Nagi-1.1.0.dmg").standardizedFileURL
         let main = URL(filePath: "/Users/izawa/Dropbox/git/Nagi/build/Nagi-1.1.0.dmg")
@@ -177,7 +180,7 @@ import Testing
             try FileManager.default.createDirectory(at: dir.appending(path: name), withIntermediateDirectories: true)
         }
         try FileManager.default.createSymbolicLink(atPath: dir.appending(path: link).path, withDestinationPath: "/nonexistent")
-        updater.removeStaged(beside: installed, isAlive: { $0 == 111 })
+        updater.removeStaged(beside: installed, isAlive: { $0 == 111 }, remove: Self.delete)
         let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
         #expect(left == [live, foreign, link, "Nagi.app"].sorted())
         #expect(!updater.isStaged(dir.appending(path: link), beside: installed))
