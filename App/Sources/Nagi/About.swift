@@ -23,7 +23,7 @@ enum About {
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: centred,
         ]
-        let text = NSMutableAttributedString(string: String(localized: "作者: 井澤ゆきみつ", bundle: .module) + "\n", attributes: base)
+        let text = NSMutableAttributedString(string: String(localized: "作者: 井澤ゆきみつ (Yukimitsu IZAWA)", bundle: .module) + "\n", attributes: base)
         var link = base
         link[.link] = site
         text.append(NSAttributedString(string: site.absoluteString, attributes: link))

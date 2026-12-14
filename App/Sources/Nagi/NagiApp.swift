@@ -33,6 +33,8 @@ import SwiftUI
 /// - `--first-launch`: start from the default settings and show the first-launch guide, as on a
 ///   new Mac (the saved settings are replaced at the first change).
 /// - `--debug-preview`: "see it now" one second after launch (checks without waiting for onset).
+/// - `--debug-update-feed URL`: "check for updates" reads this release JSON instead of GitHub's (a
+///   `file://` feed may point at a local DMG; DECISIONS D42).
 /// - `--debug-gallery`: offer the gallery in the menu (always offered in Debug builds).
 /// - `--debug-fake-input s`: the idle reading behaves as if input came every `s` seconds,
 ///   0.5 s after each stall would start (logged as "fakeinput" with the scheduled time).
@@ -84,6 +86,29 @@ import SwiftUI
         return lines
     }
     private var gallery: GalleryWindowController?
+    /// "Check for Updates…" (DECISIONS D42): the updater runs only when it is chosen.
+    let updater = UpdateController(feed: AppDelegate.value(after: "--debug-update-feed", in: CommandLine.arguments))
+
+    func showUpdates() {
+        updateWindow.show()
+        updater.check()
+    }
+
+    private lazy var updateWindow: HoldingWindowController = {
+        HoldingWindowController(
+            reason: "update", title: { String(localized: "更新", bundle: .module) }, size: NSSize(width: 520, height: 200),
+            engine: { [weak self] in self?.engine }
+        ) { [unowned self] in
+            AnyView(UpdateView(updater: updater) { [weak self] in self?.updateWindow.close() })
+        }
+    }()
+
+    /// The quit waits while the updater swaps in the new app (the user chose "Install and Relaunch").
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard updater.installRequested else { return .terminateNow }
+        updater.installAtQuit { go in NSApp.reply(toApplicationShouldTerminate: go) }
+        return .terminateLater
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         settings.flush()
@@ -135,7 +160,7 @@ import SwiftUI
     }()
 
     /// A window holds nagi off, so "see it now" would do nothing.
-    var windowsHoldOff: Bool { settingsWindow.holdsOff || onboardingWindow.holdsOff }
+    var windowsHoldOff: Bool { settingsWindow.holdsOff || onboardingWindow.holdsOff || updateWindow.holdsOff }
 
     func showGallery() {
         guard let engine else { return }
@@ -145,6 +170,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let arguments = CommandLine.arguments
+        updater.recordLaunch()  // the local disk only: nothing is checked at launch
         if let period = Self.value(after: "--debug-fake-input", in: arguments).flatMap(Double.init) {
             fakeInput(every: period)
         }
@@ -265,7 +291,7 @@ import SwiftUI
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private static func value(after flag: String, in arguments: [String]) -> String? {
+    static func value(after flag: String, in arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]
     }

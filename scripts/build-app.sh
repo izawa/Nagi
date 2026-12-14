@@ -21,6 +21,7 @@ identity=${SIGN_IDENTITY:-$(sed -nE 's/^SIGN_IDENTITY *= *(.+)$/\1/p' $root/Conf
 timestamp=${TIMESTAMP:---timestamp=none}
 
 swift build -c release --package-path $root/App $traits --product Nagi
+swift build -c release --package-path $root/App $traits --product NagiUpdater
 products=$(swift build -c release --package-path $root/App $traits --show-bin-path)
 
 rm -rf $app
@@ -36,10 +37,20 @@ done
 # so each build can be traced to its commit.
 /bin/cp -f $root/App/Info.plist $app/Contents/Info.plist
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(git -C $root rev-list --count HEAD)" $app/Contents/Info.plist
+# The updater (DECISIONS D42): an XPC service outside the sandbox, with the app's version and build.
+updater=$app/Contents/XPCServices/org.izawa.Nagi.Updater.xpc
+mkdir -p $updater/Contents/MacOS
+/bin/cp -f $products/NagiUpdater $updater/Contents/MacOS/NagiUpdater
+/bin/cp -f $root/App/Updater/Info.plist $updater/Contents/Info.plist
+for key in CFBundleShortVersionString CFBundleVersion; do
+    /usr/libexec/PlistBuddy -c "Set :$key $(/usr/libexec/PlistBuddy -c "Print :$key" $app/Contents/Info.plist)" $updater/Contents/Info.plist
+done
 printf "APPL????" > $app/Contents/PkgInfo
 for bundle in $app/Contents/Resources/*.bundle(N); do
     codesign --force --sign $identity $timestamp $bundle
 done
+# The updater has no entitlements: no sandbox, so it can read GitHub and write the Applications folder.
+codesign --force --sign $identity $timestamp --options runtime $updater
 codesign --force --sign $identity $timestamp --options runtime --entitlements $root/App/Nagi.entitlements $app
 codesign --verify --strict $app
 echo "built $app"

@@ -47,7 +47,15 @@ done
 entitlements=$(codesign -d --entitlements - --xml $app 2>/dev/null | plutil -convert json -o - - 2>/dev/null)
 [[ $entitlements == '{"com.apple.security.app-sandbox":true}' ]] \
     || { echo "✗ entitlement が App Sandbox だけになっていません: $entitlements" >&2; exit 1; }
-for signed in $app $app/Contents/Resources/*.bundle; do
+# The updater (DECISIONS D42): outside the sandbox, so no entitlements at all, Hardened Runtime on.
+updater=$app/Contents/XPCServices/org.izawa.Nagi.Updater.xpc
+[[ -x $updater/Contents/MacOS/NagiUpdater ]] || { echo "✗ 更新の仕組み(NagiUpdater)がありません" >&2; exit 1; }
+[[ -z $(codesign -d --entitlements - --xml $updater 2>/dev/null) ]] \
+    || { echo "✗ NagiUpdater に entitlement が付いています" >&2; exit 1; }
+[[ $(codesign -dv --verbose=4 $updater 2>&1) == *"(runtime)"* ]] || { echo "✗ NagiUpdater に Hardened Runtime が無い" >&2; exit 1; }
+[[ $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" $updater/Contents/Info.plist) == $version ]] \
+    || { echo "✗ NagiUpdater のバージョンがアプリと違います" >&2; exit 1; }
+for signed in $app $app/Contents/Resources/*.bundle $updater; do
     info=$(codesign -dv --verbose=4 $signed 2>&1)
     [[ $info == *"Timestamp="* ]] || { echo "✗ タイムスタンプがありません: ${signed:t}" >&2; exit 1; }
 done

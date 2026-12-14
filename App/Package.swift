@@ -8,11 +8,14 @@ let package = Package(
     platforms: [.macOS(.v27)],
     products: [
         .executable(name: "Nagi", targets: ["Nagi"]),
+        // The updater (DECISIONS D42): an XPC service, put in Contents/XPCServices by scripts/build-app.sh.
+        .executable(name: "NagiUpdater", targets: ["NagiUpdater"]),
         .library(name: "EffectCatalog", targets: ["EffectCatalog"]),
     ],
     // Moss is out of the release until its redesign; `--traits WithMoss` builds it in.
     traits: [.trait(name: "WithMoss")],
     dependencies: [
+        .package(path: "../Packages/AppUpdate"),
         .package(path: "../Packages/NagiKit"),
         .package(path: "../Packages/NagiCore"),
         .package(path: "../Packages/Effects/KomorebiEffect"),
@@ -32,9 +35,11 @@ let package = Package(
         ]),
         .executableTarget(
             name: "Nagi",
-            dependencies: ["NagiKit", "NagiCore", "EffectCatalog", "DebugEffects"],
+            dependencies: ["NagiKit", "NagiCore", "EffectCatalog", "DebugEffects", "AppUpdate", "UpdaterProtocol"],
             resources: [.process("Resources")]
         ),
+        .target(name: "UpdaterProtocol", dependencies: ["AppUpdate"]),
+        .executableTarget(name: "NagiUpdater", dependencies: ["AppUpdate", "UpdaterProtocol"]),
         .testTarget(name: "NagiTests", dependencies: ["Nagi", "NagiKit", "EffectCatalog"]),
     ]
 )

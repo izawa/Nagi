@@ -531,12 +531,312 @@
         }
       }
     },
-    "作者: 井澤ゆきみつ": {
+    "作者: 井澤ゆきみつ (Yukimitsu IZAWA)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Author: Yukimitsu IZAWA"
+            "value": "Author: Yukimitsu IZAWA (井澤ゆきみつ)"
+          }
+        }
+      }
+    },
+    "更新を確認…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        }
+      }
+    },
+    "更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        }
+      }
+    },
+    "更新を確かめるときと、ダウンロードするときだけ、GitHub と通信します。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi connects to GitHub only to check for and download updates."
+          }
+        }
+      }
+    },
+    "GitHub で公開中のバージョンを確かめています…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the version published on GitHub…"
+          }
+        }
+      }
+    },
+    "閉じる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "最新のバージョンです": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi Is Up to Date"
+          }
+        }
+      }
+    },
+    "お使いの凪 %@ は、公開中の最新のバージョンと同じです。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi %@ is the latest version published."
+          }
+        }
+      }
+    },
+    "公開中のものより新しいバージョンです": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Newer Than the Published Version"
+          }
+        }
+      }
+    },
+    "お使いの凪 %1$@ は、公開中の最新のバージョン %2$@ より新しいビルドです。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi %1$@ is a newer build than the latest published version, %2$@."
+          }
+        }
+      }
+    },
+    "確かめられませんでした": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Check for Updates"
+          }
+        }
+      }
+    },
+    "もう一度確かめる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Again"
+          }
+        }
+      }
+    },
+    "新しいバージョンがあります": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A New Version Is Available"
+          }
+        }
+      }
+    },
+    "お使いのバージョン %1$@ → 公開中のバージョン %2$@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your version %1$@ → published version %2$@"
+          }
+        }
+      }
+    },
+    "リリースのページを開く": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Release Page"
+          }
+        }
+      }
+    },
+    "ダウンロード": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download"
+          }
+        }
+      }
+    },
+    "ダウンロードしています(%@)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading (%@)…"
+          }
+        }
+      }
+    },
+    "署名と公証を確かめ、新しい凪を用意しています…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the signature and notarization, and preparing the new Nagi…"
+          }
+        }
+      }
+    },
+    "中止": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "SHA-256、Developer ID の署名、Apple の公証を確かめました。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The SHA-256, the Developer ID signature and Apple’s notarization have been checked."
+          }
+        }
+      }
+    },
+    "凪を終了して新しいバージョンに入れ替え、起動し直します。古い凪はゴミ箱に移します。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi will quit, be replaced with the new version and open again. The old Nagi goes to the Trash."
+          }
+        }
+      }
+    },
+    "インストールして再起動": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install and Relaunch"
+          }
+        }
+      }
+    },
+    "新しい凪に入れ替えています…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replacing Nagi with the new version…"
+          }
+        }
+      }
+    },
+    "このビルドは Developer ID で署名されていないので、更新を確かめられません。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build isn’t signed with Developer ID, so it can’t check for updates."
+          }
+        }
+      }
+    },
+    "更新の仕組み(NagiUpdater)との接続が切れました。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection to the updater (NagiUpdater) was lost."
+          }
+        }
+      }
+    },
+    "GitHub で公開中のバージョンを確かめられませんでした。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The version published on GitHub couldn’t be checked."
+          }
+        }
+      }
+    },
+    "このアプリのバージョン(%@)を読めません。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app’s version (%@) can’t be read."
+          }
+        }
+      }
+    },
+    "「アプリケーション」フォルダにある凪だけが、自分で入れ替えられます。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only a copy of Nagi in the Applications folder can replace itself."
+          }
+        }
+      }
+    },
+    "「%@」に書き込む権限がないので、自分で入れ替えられません。管理者のアカウントで入れ替えてください。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can’t write to “%@”, so Nagi can’t replace itself. Replace it from an administrator account."
+          }
+        }
+      }
+    },
+    "新しい凪を用意できませんでした。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The new Nagi couldn’t be prepared."
+          }
+        }
+      }
+    },
+    "凪を入れ替えられませんでした。今のバージョンのまま動いています。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagi couldn’t be replaced. The current version is still running."
           }
         }
       }
