@@ -105,13 +105,23 @@ import Testing
         #expect(fm.fileExists(atPath: installed.path))
     }
 
-    /// The published 1.1.0 DMG (kept in the main checkout's build/ by release.sh), if it is
-    /// there: the real checks.
-    static let published = URL(filePath: #filePath).deletingLastPathComponent()
-        .appending(path: "../../../../build/Nagi-1.1.0.dmg").standardizedFileURL
-    static let publishedMain = URL(filePath: "/Users/izawa/Dropbox/git/Nagi/build/Nagi-1.1.0.dmg")
+    /// The published 1.1.0 DMG, if one with its notarization ticket is in a checkout's build/
+    /// (release.sh keeps it there; an unnotarized build of the same name is skipped).
     static var publishedDMG: URL? {
-        [published, publishedMain].first { FileManager.default.fileExists(atPath: $0.path) }
+        let here = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../build/Nagi-1.1.0.dmg").standardizedFileURL
+        let main = URL(filePath: "/Users/izawa/Dropbox/git/Nagi/build/Nagi-1.1.0.dmg")
+        return [here, main].first { FileManager.default.fileExists(atPath: $0.path) && stapled($0) }
+    }
+
+    private static func stapled(_ dmg: URL) -> Bool {
+        let p = Process()
+        p.executableURL = URL(filePath: "/usr/bin/xcrun")
+        p.arguments = ["stapler", "validate", "-q", dmg.path]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
     }
 
     @Test(.enabled(if: AppUpdateTests.publishedDMG != nil))
@@ -178,5 +188,12 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: work.path))  // this process's
         updater.removeAbandonedWork(in: dir, isAlive: { _ in false })
         #expect(!FileManager.default.fileExists(atPath: work.path))
+    }
+}
+
+@Suite struct FeedTests {
+    @Test func testFeedMustBeLocal() async {
+        let updater = AppUpdate(.init(repository: "izawa/Nagi", bundleIdentifier: "org.izawa.Nagi", name: "Nagi"))
+        await #expect(throws: AppUpdate.Failure.self) { try await updater.latest(feed: URL(string: "https://example.com/latest.json")!) }
     }
 }

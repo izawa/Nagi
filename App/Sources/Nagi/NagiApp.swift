@@ -33,8 +33,8 @@ import SwiftUI
 /// - `--first-launch`: start from the default settings and show the first-launch guide, as on a
 ///   new Mac (the saved settings are replaced at the first change).
 /// - `--debug-preview`: "see it now" one second after launch (checks without waiting for onset).
-/// - `--debug-update-feed URL`: "check for updates" reads this release JSON instead of GitHub's (a
-///   `file://` feed may point at a local DMG; DECISIONS D42).
+/// - `--debug-update-feed file:///…json`: "check for updates" reads this local release JSON (GitHub's
+///   form) instead of asking GitHub; its DMG may be a local file too (DECISIONS D42).
 /// - `--debug-gallery`: offer the gallery in the menu (always offered in Debug builds).
 /// - `--debug-fake-input s`: the idle reading behaves as if input came every `s` seconds,
 ///   0.5 s after each stall would start (logged as "fakeinput" with the scheduled time).

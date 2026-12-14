@@ -23,12 +23,13 @@
    (cd Packages/NagiCore && swift test)
    (cd Packages/Effects/KomorebiEffect && swift test)
    (cd Packages/Effects/FirefliesEffect && swift test)
+   (cd Packages/AppUpdate && swift test)
    ```
 3. **DMG を作る。** 作業ツリーにコミットしていない変更があると止まる。
    ```sh
    scripts/release.sh
    ```
-   ビルド、タイムスタンプ付きの署名、.app の確かめ、DMG の作成と署名、公証、ステープル、確かめを順に行う。.app の確かめでは、リソースのバンドルとアイコンがあること、苔のバンドルが無いこと(D41)、arm64 だけであること、`LSUIElement`、entitlement が App Sandbox だけであること、どの署名にもタイムスタンプがあること、Hardened Runtime を見る。
+   ビルド、タイムスタンプ付きの署名、.app の確かめ、DMG の作成と署名、公証、ステープル、確かめを順に行う。.app の確かめでは、リソースのバンドルとアイコンがあること、苔のバンドルが無いこと(D41)、arm64 だけであること、`LSUIElement`、entitlement が App Sandbox だけであること、更新の仕組み NagiUpdater があり、entitlement が無く、Hardened Runtime で、バージョンがアプリと同じこと(D42)、どの署名にもタイムスタンプがあること、Hardened Runtime を見る。
    DMG の見た目(開いたウインドウの背景と配置、マウントしたときのアイコン)は `scripts/make_dmg.sh` が Finder に設定させる。画面のある Mac で、同じ名前の DMG をマウントしていない状態で実行する。初回は「Finder を操作しようとしています」の許可が要る。
    背景とボリュームのアイコンの絵は `scripts/make_dmg_art.py`(Pillow と numpy)の先頭の `CONFIG` で決まる。アプリのアイコン(`scripts/make-icon.py --render`)か `CONFIG` を直したら、実行して `App/DMG` の画像を作り直し、コミットする。
    公証は数分かかる。終わると `build/Nagi-<版>.dmg` と、その SHA-256(`build/Nagi-<版>.dmg.sha256`)ができる。Apple に送らずに署名までを試すときは `--no-notarize` を付ける。
@@ -52,12 +53,21 @@
    gh release create v<版> build/Nagi-<版>.dmg build/Nagi-<版>.dmg.sha256 --draft --verify-tag --title "Nagi <版>" --notes-file <本文のファイル>
    gh release edit v<版> --draft=false --latest
    ```
-7. **公開したものを確かめる。** ダウンロードし直して、次の 3 つを見る。
+7. **公開したものを確かめる。** ダウンロードし直して、次の 3 つを見る。そのあと、1 つ前のバージョンの凪で「更新を確認…」を選び、新しいバージョンが見つかり、入れ替えて起動し直すことも確かめる(D42)。
    ```sh
    shasum -a 256 Nagi-<版>.dmg               # 本文の値と同じ
    xcrun stapler validate Nagi-<版>.dmg      # The validate action worked!
    spctl -a -t open --context context:primary-signature -v Nagi-<版>.dmg   # source=Notarized Developer ID
    ```
+
+## 「更新を確認…」とリリースの決まり(D42)
+
+- 「更新を確認…」は、GitHub の最新のリリース(`releases/latest`。下書きとプレリリースは含まない)の、`Nagi-<バージョン>.dmg` という名前の資産を探す。名前を変えない
+- タグは `v<バージョン>` で、バージョンは 3 つの数にする(`1.2.0`)。`-beta` などを付けたタグは更新の対象にならない
+- 照らし合わせる SHA-256 は、GitHub が資産に付ける `digest` を使う。`.sha256` のファイルは人が確かめるためのもの
+- DMG の Team ID は、動いている凪と同じでなければならない。証明書を作り直しても Team ID は変わらないので、そのまま更新できる
+- 更新の仕組みが入ったバージョンより前(1.1.0 まで)の利用者は、一度だけ手で入れ直す
+- 公開する前に更新を試すには、手元の JSON(GitHub の `releases/latest` と同じ形)を作り、古いバージョンの凪を `--debug-update-feed file:///…/latest.json` を付けて起動する。JSON の DMG の URL も `file://` でよい。確かめはふだんと同じなので、DMG は公証したものを使う
 
 ## リリース本文のひな形
 

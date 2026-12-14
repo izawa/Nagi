@@ -148,9 +148,10 @@ public struct AppUpdate: Sendable {
         return URLSession(configuration: config, delegate: RedirectPolicy(followGitHub: followingGitHubRedirects), delegateQueue: nil)
     }
 
-    /// The latest release. `feed` replaces GitHub's URL for a test; only a `file://` feed may
-    /// point at a local DMG.
+    /// The latest release. `feed`, a local `file://` JSON in GitHub's form, replaces GitHub for a
+    /// test (it may point at a local DMG); nothing else is ever asked.
     public func latest(feed: URL? = nil) async throws -> Release {
+        if let feed, !feed.isFileURL { throw Failure("A test feed must be a local file.") }
         let session = session(followingGitHubRedirects: false)
         defer { session.finishTasksAndInvalidate() }
         let data: Data
@@ -162,7 +163,7 @@ public struct AppUpdate: Sendable {
             if http.statusCode == 403 || http.statusCode == 429 { throw Failure("GitHub's rate limit was reached. Try again later.") }
             throw Failure("GitHub answered \(http.statusCode).")
         }
-        return try release(fromJSON: data, allowFiles: feed?.isFileURL == true)
+        return try release(fromJSON: data, allowFiles: feed != nil)
     }
 
     // MARK: - The download

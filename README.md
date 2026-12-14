@@ -35,7 +35,8 @@ Every effect is built so that no pixel flashes more than three times in any one 
 
 ## Privacy
 
-- Nagi makes no network connections and sends no analytics or telemetry.
+- Nagi itself makes no network connections (the App Sandbox forbids them) and sends no analytics or telemetry.
+- The one exception is **Check for Updates…** in the menu: the updater inside the app (NagiUpdater) asks GitHub for the latest version and, if you choose, downloads its DMG. Nothing is checked at launch or on a schedule.
 - It asks for Screen Recording only when you turn on an effect that shows the screen behind it (Rain, Gems, Ripples), or press the button for it in Settings. Captured frames are used only for drawing and are never written to disk or to logs.
 - It doesn't keep window titles or app names.
 - It doesn't ask for Accessibility, Input Monitoring or Location. Whether your hands are still comes from the system's count of seconds since the last input.

@@ -40,7 +40,7 @@ Nagi は、ウィンドウで埋まった作業中のデスクトップに自然
 
 - キャラクター、通知、実績や育成ノルマなどのゲーム性
 - 音
-- ネットワーク通信全般(実在の場所の気象データで駆動する「借景」は将来案)
+- ネットワーク通信全般(実在の場所の気象データで駆動する「借景」は将来案)。例外は、利用者がメニューの「更新を確認…」を選んだときの GitHub への問い合わせとダウンロードだけで、本体ではなく Sandbox の外の更新の仕組み(NagiUpdater)が行う(5、DECISIONS D42)
 - エフェクトの実行時ロード(プラグイン形式)。エフェクトの追加は、作者がソースにモジュールを足して再ビルドする形に限る【決定】
 - Intel Mac と古い macOS への対応
 
@@ -110,9 +110,10 @@ Dock には出さず、メニューバーのアイコンだけで常駐する。
 - 一時停止(1 時間/今日いっぱい/再開するまで)
 - 設定…
 - 凪について(標準の「について」のパネルに、バージョン、ビルド番号、作者名、Web サイト https://izawa.github.io/Nagi/ へのリンクを出す。2026-12-14)
+- 更新を確認…(更新のウインドウを開き、GitHub で公開中の最新のバージョンと比べる。新しければ、ダウンロードし、確かめ、凪を終了して入れ替え、起動し直す。選んだときだけ動き、起動時や定期的には確かめない。2026-12-14、DECISIONS D42)
 - Nagi を終了
 
-エフェクトがいま何も描かないか、ほとんど描かないときは、スイッチの下にその理由を出す(木漏れ日なら日の入り後。2026-11-19、DECISIONS D26)。先頭に置くと、切り替えで理由が消えたときにスイッチの位置がずれた(D34)。別の画面へ移る項目(今すぐ見る、設定、凪について、終了)は、パネルを閉じてから動く。
+エフェクトがいま何も描かないか、ほとんど描かないときは、スイッチの下にその理由を出す(木漏れ日なら日の入り後。2026-11-19、DECISIONS D26)。先頭に置くと、切り替えで理由が消えたときにスイッチの位置がずれた(D34)。別の画面へ移る項目(今すぐ見る、設定、凪について、更新を確認、終了)は、パネルを閉じてから動く。
 
 ### 2.5 設定ウィンドウ
 
@@ -596,7 +597,9 @@ enc は sRGB の符号化の曲線(1 を超える値にも同じ曲線を延ば�
 守ること【決定】:
 
 - 取り込んだ画面は GPU メモリの中だけで使う。ディスクに書かない。ログに出さない
-- ネットワーク通信をしない。解析や計測の送信もしない
+- 本体はネットワーク通信をしない。通信の entitlement を持たず、App Sandbox がそれを強制する。解析や計測の送信もしない
+- 通信するのは、アプリの中の XPC サービス NagiUpdater だけで、利用者がメニューの「更新を確認…」を選び、更新のウインドウで確かめたりダウンロードしたりするときに限る。行き先は GitHub の API(`api.github.com`)と、リリースの DMG の配布元(`github.com` と `*.githubusercontent.com`)だけで、Cookie も資格情報も送らず、User-Agent はバージョンを含まない固定の文字列にする。起動時や定期的には通信しない(DECISIONS D42)
+- NagiUpdater は取り込んだ画面に触れない。本体とのあいだで受け渡すのは、リリースの情報、ダウンロードの進み具合、入れ替えの指示だけにする
 - ウィンドウのタイトルやアプリ名を保持しない
 - これらはソースコードで確かめられる状態にする(公開リポジトリである意味の一つ)
 
@@ -624,6 +627,7 @@ GitHub でソースコードと dmg を公開する【決定】。Apple Develope
 - arm64 のみ、Release 構成
 - Developer ID Application で署名、Hardened Runtime を有効、タイムスタンプつき
 - App Sandbox を有効にする。`com.apple.security.app-sandbox` だけを付けた Developer ID・Hardened Runtime の版で、S3・S4・S5・S10 が Sandbox なしの版と同じように動いた(S7)
+- 更新の仕組み NagiUpdater は `Contents/XPCServices/org.izawa.Nagi.Updater.xpc` に置き、entitlement を付けずに(Sandbox の外で)Hardened Runtime で署名する。Sandbox の本体は、/Applications への書き込みも、DMG のマウントも、通信もできないため(DECISIONS D42)
 - `LSUIElement` を有効にして Dock に出さない
 - ログイン時の起動は `SMAppService.mainApp` で行う。登録すると、ログインのときに 1 回だけ起動し、解除すると起動しなかった(S10)。ログインによる起動は、起動の Apple イベントの `keyAELaunchedAsLogInItem` で見分けられる
 - 設定の「ログイン時に起動」は、`status` が `enabled` のときだけオンと表示する。`notRegistered` と `notFound` はオフとして扱う(システム設定で利用者が削除すると `notFound` になる)
@@ -634,14 +638,14 @@ GitHub でソースコードと dmg を公開する【決定】。Apple Develope
 
 `scripts/release.sh` が次を一度に行う【仮】。
 
-1. `swift build -c release` の成果物から .app を組み立てる。リソースのバンドルは `Contents/Resources` に置き、内側から順に署名する(`--deep` は使わない。S9)
+1. `swift build -c release` の成果物から .app を組み立てる。リソースのバンドルは `Contents/Resources`、NagiUpdater は `Contents/XPCServices` に置き、内側から順に署名する(`--deep` は使わない。S9)
 2. dmg を作り、dmg にも署名する
 3. `xcrun notarytool submit … --wait` で公証する
 4. `xcrun stapler staple` でチケットを添付する
 5. `spctl` と `codesign --verify` で検証する
 6. SHA-256 を出力する
 
-GitHub Releases にはタグ `vX.Y.Z` で dmg とハッシュを載せる。当面は手元でリリースする。CI での署名は後回しにする。
+GitHub Releases にはタグ `vX.Y.Z` で dmg とハッシュを載せる。dmg の名前は `Nagi-X.Y.Z.dmg` とする。「更新を確認…」は、最新のリリースからこの名前の dmg を探し、GitHub が示す SHA-256(`digest`)と照らし合わせる(DECISIONS D42)。当面は手元でリリースする。CI での署名は後回しにする。
 
 ### 6.3 秘密の扱い【決定】
 
