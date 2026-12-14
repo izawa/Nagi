@@ -88,17 +88,25 @@ import UpdaterProtocol
     private func lost(_ key: ObjectIdentifier) {
         guard let connection, ObjectIdentifier(connection) == key else { return }
         self.connection = nil
-        if case .installing = phase, let launchedID, AppUpdate.fileID(Bundle.main.bundleURL) != launchedID {
+        if case .installing = phase, swapped {
             attempt = UUID()
             return answerQuit(true)
         }
         switch phase {
-        case .checking, .downloading, .ready, .installing:
+        // `.available` too: the release the updater read went with it.
+        case .checking, .available, .downloading, .ready, .installing:
             attempt = UUID()
             phase = .failed(Self.reason(String(localized: "更新の仕組み(NagiUpdater)との接続が切れました。", bundle: .module), nil))
             answerQuit(false)
         default: break
         }
+    }
+
+    /// Whether the app on disk is no longer the one launched: the updater swapped it, even if its
+    /// answer never came. Running on would mean running on a bundle that has changed underneath.
+    private var swapped: Bool {
+        guard let launchedID, let now = AppUpdate.fileID(Bundle.main.bundleURL) else { return false }
+        return now != launchedID
     }
 
     private func answerQuit(_ go: Bool) {
@@ -213,6 +221,7 @@ import UpdaterProtocol
         let fail: @MainActor (String) -> Void = { [weak self] message in
             guard let self, self.attempt == id else { return }
             self.attempt = UUID()
+            if self.swapped { return self.answerQuit(true) }  // swapped, but the answer was lost
             self.phase = .failed(Self.reason(String(localized: "凪を入れ替えられませんでした。今のバージョンのまま動いています。", bundle: .module), message))
             self.answerQuit(false)
         }

@@ -161,22 +161,26 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
                 throw AppUpdate.Failure("The installed app has been replaced since Nagi started.")
             }
             try AppUpdate.swap(staged, with: installed)
-            // `staged` now holds the old app. If another installer moved either one meanwhile, the
-            // swap took the wrong items: put them back. Likewise if the relaunch can't be arranged.
-            do {
-                guard AppUpdate.fileID(staged) == launchedID, AppUpdate.cdhash(installed) == stagedHash else {
-                    throw AppUpdate.Failure("The app was moved while it was being replaced.")
-                }
-                try AppUpdate.relaunch(installed, after: pid)
-            } catch {
-                try? AppUpdate.swap(staged, with: installed)
-                throw error
-            }
         } catch {
             discardStaged()
             return reply(error.localizedDescription)
         }
         state.withLock { s in s.staged = nil; s.stagedVersion = nil; s.stagedHash = nil }
+        // `staged` now holds the old app. If another installer moved either one meanwhile, what is
+        // where is unknown: leave both as they are and say so.
+        guard AppUpdate.fileID(staged) == launchedID, AppUpdate.cdhash(installed) == stagedHash else {
+            return reply("The app was moved while it was being replaced; \(installed.path) and \(staged.path) were left as they are.")
+        }
+        do {
+            try AppUpdate.relaunch(installed, after: pid)
+        } catch {
+            // Without a relaunch, put the old app back. If even that fails, the new one stays and
+            // Nagi quits without opening again.
+            if (try? AppUpdate.swap(staged, with: installed)) != nil {
+                try? FileManager.default.removeItem(at: staged)
+                return reply(error.localizedDescription)
+            }
+        }
         updater.trashOld(staged, version: version)
         reply(nil)
     }
