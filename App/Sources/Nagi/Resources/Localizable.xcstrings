@@ -520,6 +520,26 @@
           }
         }
       }
+    },
+    "凪について": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About Nagi"
+          }
+        }
+      }
+    },
+    "作者: 井澤ゆきみつ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Author: Yukimitsu IZAWA"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -39,6 +39,7 @@ struct MenuContent: View {
                 row("ギャラリー…") { delegate.showGallery() }
             }
             Divider()
+            row(String(localized: "凪について", bundle: .module)) { About.show() }
             row(String(localized: "凪を終了", bundle: .module)) { NSApplication.shared.terminate(nil) }
                 .keyboardShortcut("q")
         }
