@@ -95,12 +95,14 @@ import SwiftUI
     }
 
     private lazy var updateWindow: HoldingWindowController = {
-        HoldingWindowController(
+        let window = HoldingWindowController(
             reason: "update", title: { String(localized: "更新", bundle: .module) }, size: NSSize(width: 520, height: 200),
             engine: { [weak self] in self?.engine }
         ) { [unowned self] in
             AnyView(UpdateView(updater: updater) { [weak self] in self?.updateWindow.close() })
         }
+        window.onClose = { [updater] in updater.windowClosed() }
+        return window
     }()
 
     /// The quit waits while the updater swaps in the new app (the user chose "Install and Relaunch").

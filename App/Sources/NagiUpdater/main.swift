@@ -129,6 +129,13 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
     }
 
     func cancel(reply: @escaping @Sendable () -> Void) {
+        stop()
+        reply()
+    }
+
+    /// Stops a `prepare` and removes a staged copy: on `cancel`, and when Nagi drops the connection
+    /// (the window closed, or Nagi quit without installing).
+    func stop() {
         let task = state.withLock { s -> Task<Void, Never>? in
             s.attempt = UUID()
             defer { s.task = nil }
@@ -136,7 +143,6 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
         }
         task?.cancel()
         discardStaged()
-        reply()
     }
 
     private func discardStaged() {
@@ -167,23 +173,32 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
             return reply(error.localizedDescription)
         }
         state.withLock { s in s.staged = nil; s.stagedVersion = nil; s.stagedHash = nil }
-        // `staged` now holds the old app. If another installer moved either one meanwhile, what is
-        // where is unknown: leave both as they are and say so.
-        guard AppUpdate.fileID(staged) == launchedID, AppUpdate.cdhash(installed) == stagedHash else {
-            return reply("The app was moved while it was being replaced; \(installed.path) and \(staged.path) were left as they are.")
-        }
+        // `staged` now holds the old app, unless another installer moved either one meanwhile: then
+        // what is where is unknown, and both are left (off the staging name, which cleanup removes).
+        let intact = { AppUpdate.fileID(staged) == launchedID && AppUpdate.cdhash(installed) == stagedHash }
+        let leave = { reply("The app was moved while it was being replaced; \(installed.path) and \(self.setAside(staged).path) were left as they are.") }
+        guard intact() else { return leave() }
         do {
             try AppUpdate.relaunch(installed, after: pid)
         } catch {
             // Without a relaunch, put the old app back. If even that fails, the new one stays and
             // Nagi quits without opening again.
+            guard intact() else { return leave() }
             if (try? AppUpdate.swap(staged, with: installed)) != nil {
-                try? FileManager.default.removeItem(at: staged)
+                // Only the copy this updater made is deleted.
+                if AppUpdate.cdhash(staged) == stagedHash { try? FileManager.default.removeItem(at: staged) } else { _ = setAside(staged) }
                 return reply(error.localizedDescription)
             }
         }
         updater.trashOld(staged, version: version)
         reply(nil)
+    }
+
+    /// Moves an item of unknown identity off its staging name, so that no later cleanup deletes it.
+    private func setAside(_ item: URL) -> URL {
+        let aside = item.deletingLastPathComponent()
+            .appending(path: "\(Updater.product.name) (left by the update \(UUID().uuidString.prefix(8))).app")
+        return (try? FileManager.default.moveItem(at: item, to: aside)) != nil ? aside : item
     }
 }
 
@@ -193,12 +208,17 @@ final class Listener: NSObject, NSXPCListenerDelegate {
         guard let team else { return false }
         connection.setCodeSigningRequirement(AppUpdate.peerRequirement(team: team, identifier: Updater.product.bundleIdentifier))
         connection.exportedInterface = Updater.serviceInterface()
-        connection.exportedObject = Service(connection: connection)
+        let service = Service(connection: connection)
+        connection.exportedObject = service
         connection.remoteObjectInterface = Updater.progressInterface()
         // The release read and the staged copy live in this process: it must not be ended for
-        // being idle while Nagi holds the connection (it ends with Nagi, or with a crash).
+        // being idle while Nagi holds the connection (Nagi drops it when the update window closes
+        // with nothing under way, and when it quits).
         xpc_transaction_begin()
-        connection.invalidationHandler = { xpc_transaction_end() }
+        connection.invalidationHandler = {
+            service.stop()
+            xpc_transaction_end()
+        }
         connection.resume()
         return true
     }

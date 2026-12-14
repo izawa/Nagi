@@ -28,6 +28,8 @@ import UpdaterProtocol
     /// an update on a test build.
     @ObservationIgnored private let feed: String?
     @ObservationIgnored private var connection: NSXPCConnection?
+    /// Counts connections made, so that the end of an earlier one isn't taken for the current one's.
+    @ObservationIgnored private var connectionNumber = 0
     /// The current attempt: answers for an earlier one are dropped.
     @ObservationIgnored private var attempt = UUID()
     /// The bundle this process was started from (read at launch, by `recordLaunch`): the swap
@@ -69,9 +71,10 @@ import UpdaterProtocol
             }
             // These run on XPC's queue: @Sendable, so that they don't assume the main actor. Only
             // this connection's end counts, not that of one dropped earlier.
-            let key = ObjectIdentifier(connection)
+            connectionNumber += 1
+            let number = connectionNumber
             let ended: @Sendable () -> Void = { [weak self] in
-                Task { @MainActor in self?.lost(key) }
+                Task { @MainActor in self?.lost(number) }
             }
             connection.invalidationHandler = ended
             connection.interruptionHandler = ended
@@ -85,8 +88,8 @@ import UpdaterProtocol
 
     /// The updater ended (a crash, or the system stopped it): whatever it held is gone. If it ended
     /// after the swap, before its answer, the quit goes on: the app on disk is already the new one.
-    private func lost(_ key: ObjectIdentifier) {
-        guard let connection, ObjectIdentifier(connection) == key else { return }
+    private func lost(_ number: Int) {
+        guard let connection, number == connectionNumber else { return }
         self.connection = nil
         connection.invalidate()
         if case .installing = phase, swapped {
@@ -116,6 +119,20 @@ import UpdaterProtocol
         answer?(go)
     }
 
+    /// The update window closed: with nothing under way, the updater may end (a new check opens it
+    /// again). A download, a staged copy or a swap keeps it.
+    func windowClosed() {
+        switch phase {
+        case .downloading, .ready, .installing: return
+        default: break
+        }
+        attempt = UUID()
+        phase = .idle
+        let connection = connection
+        self.connection = nil  // first, so that its end isn't taken for a loss
+        connection?.invalidate()
+    }
+
     // MARK: - Check
 
     func check() {
@@ -133,7 +150,10 @@ import UpdaterProtocol
         guard let service = service(onError: fail) else { return }
         service.installBlocker { [weak self] data in
             let placement = data.flatMap { try? JSONDecoder().decode(AppUpdate.Placement.self, from: $0) }
-            Task { @MainActor in self?.installBlocker = Self.describe(placement) }
+            Task { @MainActor in
+                guard let self, self.attempt == id else { return }
+                self.installBlocker = Self.describe(placement)
+            }
         }
         service.latest(feed: feed) { [weak self] data, error in
             let release = data.flatMap { try? JSONDecoder().decode(AppUpdate.Release.self, from: $0) }
