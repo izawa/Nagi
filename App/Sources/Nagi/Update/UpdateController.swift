@@ -88,6 +88,7 @@ import UpdaterProtocol
     private func lost(_ key: ObjectIdentifier) {
         guard let connection, ObjectIdentifier(connection) == key else { return }
         self.connection = nil
+        connection.invalidate()
         if case .installing = phase, swapped {
             attempt = UUID()
             return answerQuit(true)

@@ -2,6 +2,7 @@ import AppUpdate
 import Foundation
 import os
 import UpdaterProtocol
+import XPC
 
 /// Nagi's updater (DECISIONS D42): an XPC service inside Nagi.app, outside the App Sandbox, so that
 /// it can read GitHub, mount the DMG and write the Applications folder, which Nagi can't. It runs
@@ -194,6 +195,10 @@ final class Listener: NSObject, NSXPCListenerDelegate {
         connection.exportedInterface = Updater.serviceInterface()
         connection.exportedObject = Service(connection: connection)
         connection.remoteObjectInterface = Updater.progressInterface()
+        // The release read and the staged copy live in this process: it must not be ended for
+        // being idle while Nagi holds the connection (it ends with Nagi, or with a crash).
+        xpc_transaction_begin()
+        connection.invalidationHandler = { xpc_transaction_end() }
         connection.resume()
         return true
     }
