@@ -67,23 +67,31 @@ import UpdaterProtocol
             connection.exportedObject = ProgressSink { [weak self] fraction in
                 Task { @MainActor in self?.downloaded(fraction) }
             }
-            connection.invalidationHandler = { [weak self] in
-                Task { @MainActor in self?.lost() }
+            // These run on XPC's queue: @Sendable, so that they don't assume the main actor. Only
+            // this connection's end counts, not that of one dropped earlier.
+            let key = ObjectIdentifier(connection)
+            let ended: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor in self?.lost(key) }
             }
-            connection.interruptionHandler = { [weak self] in
-                Task { @MainActor in self?.lost() }
-            }
+            connection.invalidationHandler = ended
+            connection.interruptionHandler = ended
             connection.resume()
             self.connection = connection
         }
-        return connection?.remoteObjectProxyWithErrorHandler { error in
+        return connection?.remoteObjectProxyWithErrorHandler { @Sendable error in
             Task { @MainActor in onError(error.localizedDescription) }
         } as? UpdaterService
     }
 
-    /// The updater ended (a crash, or the system stopped it): whatever it held is gone.
-    private func lost() {
-        connection = nil
+    /// The updater ended (a crash, or the system stopped it): whatever it held is gone. If it ended
+    /// after the swap, before its answer, the quit goes on: the app on disk is already the new one.
+    private func lost(_ key: ObjectIdentifier) {
+        guard let connection, ObjectIdentifier(connection) == key else { return }
+        self.connection = nil
+        if case .installing = phase, let launchedID, AppUpdate.fileID(Bundle.main.bundleURL) != launchedID {
+            attempt = UUID()
+            return answerQuit(true)
+        }
         switch phase {
         case .checking, .downloading, .ready, .installing:
             attempt = UUID()
@@ -152,7 +160,7 @@ import UpdaterProtocol
     // MARK: - Download, verify, stage
 
     func download(_ release: AppUpdate.Release) {
-        guard installBlocker == nil, let data = try? JSONEncoder().encode(release) else { return }
+        guard installBlocker == nil else { return }
         let id = UUID()
         attempt = id
         phase = .downloading(release, fraction: 0)
@@ -160,7 +168,7 @@ import UpdaterProtocol
             guard let self, self.attempt == id else { return }
             self.phase = .failed(Self.reason(String(localized: "新しい凪を用意できませんでした。", bundle: .module), message))
         }
-        service(onError: fail)?.prepare(release: data) { [weak self] error in
+        service(onError: fail)?.prepare(version: release.version.description) { [weak self] error in
             Task { @MainActor in
                 guard let self, self.attempt == id else { return }
                 if let error { fail(error) } else { self.phase = .ready(release) }
@@ -195,20 +203,26 @@ import UpdaterProtocol
 
     /// From `applicationShouldTerminate`, once the user chose "Install and Relaunch": the updater
     /// swaps the app; `done(true)` lets the quit go on, `done(false)` cancels it (the window says why).
-    func installAtQuit(done: @escaping @MainActor (Bool) -> Void) {
+    /// Returns false, without calling `done`, when the swap can't start (then the quit is cancelled
+    /// at once).
+    func installAtQuit(done: @escaping @MainActor (Bool) -> Void) -> Bool {
         installRequested = false
-        guard case .ready(let release) = phase, let launchedID else { return done(false) }
+        guard case .ready(let release) = phase else { return false }
         let id = UUID()
         attempt = id
-        quitAnswer = done
-        phase = .installing(release)
         let fail: @MainActor (String) -> Void = { [weak self] message in
             guard let self, self.attempt == id else { return }
             self.attempt = UUID()
             self.phase = .failed(Self.reason(String(localized: "凪を入れ替えられませんでした。今のバージョンのまま動いています。", bundle: .module), message))
             self.answerQuit(false)
         }
-        guard let service = service(onError: fail) else { return }
+        guard let launchedID else {
+            fail("Nagi couldn't tell which copy it was started from.")
+            return false
+        }
+        guard let service = service(onError: fail) else { return false }
+        quitAnswer = done
+        phase = .installing(release)
         service.install(launchedID: launchedID, version: Self.currentVersion, build: Self.currentBuild,
                         pid: ProcessInfo.processInfo.processIdentifier) { [weak self] error in
             Task { @MainActor in
@@ -218,6 +232,7 @@ import UpdaterProtocol
                 self.answerQuit(true)
             }
         }
+        return true
     }
 }
 

@@ -171,7 +171,11 @@ public struct AppUpdate: Sendable {
     /// Downloads the release's DMG to `file`, reporting the fraction done; stops if more than the
     /// published size arrives. Cancelling the task stops the download.
     public func download(_ asset: Release.Asset, to file: URL, progress report: @escaping @Sendable (Double) -> Void) async throws {
-        if asset.url.isFileURL {  // a test feed's local DMG
+        if asset.url.isFileURL {  // a test feed's local DMG: a plain file of the published size
+            let v = try? asset.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard v?.isRegularFile == true, v?.isSymbolicLink == false, v?.fileSize.map(Int64.init) == asset.size else {
+                throw Failure("The local DMG isn't a plain file of \(asset.size) bytes.")
+            }
             try FileManager.default.copyItem(at: asset.url, to: file)
             return
         }

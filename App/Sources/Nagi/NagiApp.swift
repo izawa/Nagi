@@ -106,8 +106,7 @@ import SwiftUI
     /// The quit waits while the updater swaps in the new app (the user chose "Install and Relaunch").
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard updater.installRequested else { return .terminateNow }
-        updater.installAtQuit { go in NSApp.reply(toApplicationShouldTerminate: go) }
-        return .terminateLater
+        return updater.installAtQuit { go in NSApp.reply(toApplicationShouldTerminate: go) } ? .terminateLater : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {

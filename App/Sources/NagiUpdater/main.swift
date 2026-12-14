@@ -18,6 +18,8 @@ let installed = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPa
 final class Service: NSObject, UpdaterService, @unchecked Sendable {
     private weak var connection: NSXPCConnection?
     private struct State {
+        /// The release `latest` read: `prepare` fetches only that one, not one the app names.
+        var checked: AppUpdate.Release?
         var task: Task<Void, Never>?
         var attempt = UUID()
         var staged: URL?
@@ -40,6 +42,7 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
         Task {
             do {
                 let release = try await updater.latest(feed: feedURL)
+                self.state.withLock { $0.checked = release }
                 reply(try JSONEncoder().encode(release), nil)
             } catch {
                 reply(nil, error.localizedDescription)
@@ -53,12 +56,18 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
         if AppUpdate.installBlocker(bundle: installed) == nil { updater.removeStaged(beside: installed) }
     }
 
-    func prepare(release data: Data, reply: @escaping @Sendable (String?) -> Void) {
+    func prepare(version: String, reply: @escaping @Sendable (String?) -> Void) {
         guard let team else { return reply("This copy of the updater isn't signed with Developer ID.") }
         guard AppUpdate.installBlocker(bundle: installed) == nil else { return reply("This copy of Nagi can't be replaced in place.") }
-        guard let release = try? JSONDecoder().decode(AppUpdate.Release.self, from: data) else { return reply("The release couldn't be read.") }
         let id = UUID()
-        discardStaged()
+        // The new attempt first, so that an earlier one finishing meanwhile can't keep its copy.
+        let (release, earlier, staged) = state.withLock { s in
+            defer { s.attempt = id; s.task = nil; s.staged = nil; s.stagedVersion = nil; s.stagedHash = nil }
+            return (s.checked, s.task, s.staged)
+        }
+        earlier?.cancel()
+        if let staged { try? FileManager.default.removeItem(at: staged) }
+        guard let release, release.version.description == version else { return reply("Check for updates again first.") }
         let progress = connection?.remoteObjectProxy as? UpdaterProgress
         let task = Task.detached { [weak self] in
             // The download's folder and mount are gone before the answer: the app may quit right after.
@@ -85,10 +94,7 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
                 reply(error.localizedDescription)
             }
         }
-        state.withLock {
-            $0.attempt = id
-            $0.task = task
-        }
+        state.withLock { if $0.attempt == id { $0.task = task } }
     }
 
     /// Downloads and checks `release`, and stages the app beside the installed one; returns the
@@ -155,14 +161,23 @@ final class Service: NSObject, UpdaterService, @unchecked Sendable {
                 throw AppUpdate.Failure("The installed app has been replaced since Nagi started.")
             }
             try AppUpdate.swap(staged, with: installed)
+            // `staged` now holds the old app. If another installer moved either one meanwhile, the
+            // swap took the wrong items: put them back. Likewise if the relaunch can't be arranged.
+            do {
+                guard AppUpdate.fileID(staged) == launchedID, AppUpdate.cdhash(installed) == stagedHash else {
+                    throw AppUpdate.Failure("The app was moved while it was being replaced.")
+                }
+                try AppUpdate.relaunch(installed, after: pid)
+            } catch {
+                try? AppUpdate.swap(staged, with: installed)
+                throw error
+            }
         } catch {
             discardStaged()
             return reply(error.localizedDescription)
         }
         state.withLock { s in s.staged = nil; s.stagedVersion = nil; s.stagedHash = nil }
-        // `staged` now holds the old app.
         updater.trashOld(staged, version: version)
-        try? AppUpdate.relaunch(installed, after: pid)
         reply(nil)
     }
 }
